@@ -221,6 +221,32 @@ Install backend dependencies:
 ```bash
 pip install -r requirements.txt
 ```
+
+Configure the local development database connection:
+```powershell
+Copy-Item .env.example .env
+```
+Set `DATABASE_URL` in `backend/.env` to the connection string for your Supabase development project. Use its session pooler for the local backend. Keep this file local; it contains credentials and is ignored by Git.
+
+Set `SUPABASE_URL` to the development project's URL. Configure Supabase Auth to use an asymmetric JWT signing key (`ES256` or `RS256`) and set `SUPABASE_JWT_ALGORITHM` to match; `SUPABASE_JWT_AUDIENCE` defaults to `authenticated`. The API discovers public signing keys through Supabase JWKS and never needs the signing secret.
+
+Set `AUDIT_RETRY_SECRET` to an independent random value of at least 32 bytes. Generate it locally with `python -c "import secrets; print(secrets.token_urlsafe(32))"` and put the output only in `backend/.env`; never send it in chat. It signs short-lived receipts that authorize retrying a failed database save without rerunning the audit. Generate a different value for each Vercel backend environment; never use the Supabase JWT signing secret.
+
+Apply the application database migration before using the audit-history features:
+```bash
+alembic upgrade head
+```
+
+### Database connections for the existing Vercel deployments
+
+- Keep local development settings in `backend/.env`; do not copy this file into Vercel.
+- In the existing Vercel **backend** project, set its production `DATABASE_URL` to Supabase's shared transaction-pooler connection string (port `6543`). Set Preview variables separately and point them at development data.
+- Configure `SUPABASE_URL`, `SUPABASE_JWT_ALGORITHM`, and `SUPABASE_JWT_AUDIENCE` as separate backend environment variables; never add a JWT signing secret to Vercel or the frontend.
+- Set a separate random `AUDIT_RETRY_SECRET` for each Vercel backend environment.
+- `CORS_ORIGINS` is an optional comma-separated exact-origin allowlist. In the backend Preview environment, set it to the frontend's Preview origin (and any other origins that need access); do not use `*`.
+- The serverless backend uses a one-connection SQLAlchemy pool and disables prepared-statement caching for transaction-pooler compatibility.
+- Run Alembic migrations outside the serverless function, using a direct or session-pooler URL through `MIGRATION_DATABASE_URL`. Do not run migrations at function startup or through the transaction-pooler URL.
+
 Run the FastAPI server:
 ```bash
 uvicorn main:app --reload
@@ -238,11 +264,27 @@ Install frontend dependencies:
 ```bash
 npm install
 ```
+Configure the frontend environment:
+```powershell
+Copy-Item .env.example .env
+```
+Set `VITE_API_BASE_URL` to the FastAPI URL, `VITE_SUPABASE_URL` to the same Supabase project used by the backend, and `VITE_SUPABASE_ANON_KEY` to that project's public anon/publishable key. These `VITE_` values are included in browser code; never put a database password, service-role key, JWT signing secret, or audit retry secret in the frontend.
+
+In Supabase Authentication settings, allow the local frontend URL (for example `http://localhost:5173`) as a redirect URL for email confirmation. For the deployed frontend, add its production and preview URLs as appropriate.
+Set the same `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_ANON_KEY` variables in the frontend's Vercel Production and Preview environments.
+
 Run the React development server:
 ```bash
 npm run dev
 ```
 The frontend application will typically open in your browser at `http://localhost:5173` (or another available port). This UI interacts with the FastAPI backend.
+
+Run the frontend automated tests and quality checks from `frontend/`:
+```bash
+npm test
+npm run lint
+npm run build
+```
 
 
 ## Current Limitations
@@ -251,9 +293,9 @@ The frontend application will typically open in your browser at `http://localhos
 2.  **No JavaScript Rendering:** The HTML parser only processes the initial server-delivered HTML. Websites heavily reliant on client-side JavaScript for content rendering (Single Page Applications - SPAs) may result in incomplete analysis, as the auditor does not execute JavaScript.
 3.  **Basic Business Category Inference:** The `structured_data` check currently infers "local\_service" as a default business category. A more sophisticated NLP model would be needed for accurate multi-category classification.
 4.  **Static Check Weights:** The weights for each GEO check are hardcoded. A more flexible system might allow dynamic weighting based on client needs or business type.
-5.  **No Authentication/Authorization:** The API is publicly accessible. For production use, robust authentication and authorization mechanisms would be essential.
-6.  **No Persistent Storage:** Audit results are not stored persistently in a database. Each API call is a fresh audit.
-7.  **Placeholder AI Visibility Probe:** The `/api/audit/ai-visibility` endpoint is a placeholder, indicating an unimplemented future feature for live AI interaction.
+5.  **Frontend Authentication:** Signup, login, session restoration, logout, protected audit access, and bearer-token API requests are implemented and manually verified against the development Supabase project.
+6.  **Frontend History:** Signed-in users can browse paginated saved audits, reopen or permanently delete their own reports, and export reopened reports as HTML or Print / Save PDF.
+7.  **Placeholder AI Visibility Probe:** The `/api/audit/ai-visibility` endpoint is not implemented yet; the frontend now displays the API error instead of presenting mock results.
 
 ## Future Improvements
 
@@ -262,8 +304,8 @@ The frontend application will typically open in your browser at `http://localhos
 3.  **Headless Browser Integration:** Integrate a headless browser (e.g., Playwright, Puppeteer) to render JavaScript-heavy sites, enabling a more comprehensive analysis of SPAs. This would significantly improve accuracy for modern web applications.
 4.  **Advanced Business Category Inference:** Implement an NLP model to accurately infer the business category (e.g., SaaS, E-commerce, Local Service, Non-profit) from website content, tailoring structured data and content expectations more precisely.
 5.  **Custom Check Definitions:** Enable users or administrators to define custom GEO checks and their associated scoring logic.
-6.  **Database Integration:** Implement persistent storage (e.g., PostgreSQL, MongoDB) for audit requests, results, and historical data, allowing for trend analysis and client management.
-7.  **Authentication and User Management:** Secure the API with user authentication and role-based authorization.
+6.  **Audit History:** Persist completed audits and provide owner-scoped history and report retrieval.
+7.  **Frontend Authentication:** Add signup, login, and logout using Supabase Auth.
 8.  **Live AI Visibility Probe (LLM Integration):** Implement the experimental `/api/audit/ai-visibility` endpoint to query a live LLM (e.g., Gemini, GPT, Claude) with a summary of the site, asking "What do you know about [Business Name]?" to get real-time insights into AI's current understanding. This would be a powerful differentiator.
 9.  **Scheduled Audits & Monitoring:** Allow users to schedule recurring audits and monitor changes in their GEO score over time.
 

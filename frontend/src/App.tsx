@@ -1,132 +1,178 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { UrlInput } from './components/UrlInput';
 import { AuditProgress } from './components/AuditProgress';
-import { ScoreHero } from './components/ScoreHero';
-import { ScoreBreakdown } from './components/ScoreBreakdown';
-import { FindingCard } from './components/FindingCard';
-import { ActionPlan } from './components/ActionPlan';
-import { MethodologySection } from './components/MethodologySection';
-import { ExperimentalProbe } from './components/ExperimentalProbe';
-import { mockAuditData } from './data/mockAudit';
+import { AppHeader } from './components/AppHeader';
+import { AuditReport } from './components/AuditReport';
 import type { AuditResponse } from './types/audit';
 import { exportReportAsHtml } from './utils/exportHtml';
-import { SparklesIcon, SearchIcon } from './components/Icons';
+import { useAuth } from './auth/useAuth';
+import { ApiError, API_BASE_URL, getApiHealth, requestAuthenticated } from './lib/api';
 import './index.css';
 
-// API base URL - use environment variable or default
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+type ViewState = 'input' | 'loading' | 'report' | 'error';
+
+interface AuditRequest {
+  url: string;
+  businessName: string;
+}
 
 export function App() {
-  const [viewState, setViewState] = useState<'input' | 'loading' | 'report'>('input');
-  const [loadingStep, setLoadingStep] = useState(0);
-  const [auditData, setAuditData] = useState<AuditResponse>(mockAuditData);
+  const { session, expireSession } = useAuth();
+  const navigate = useNavigate();
+  const [viewState, setViewState] = useState<ViewState>('input');
+  const [auditData, setAuditData] = useState<AuditResponse | null>(null);
   const [isApiAvailable, setIsApiAvailable] = useState(false);
-  const [apiError, setApiError] = useState<string | null>(null);
+  const [isCheckingApi, setIsCheckingApi] = useState(false);
+  const [healthError, setHealthError] = useState<string | null>(null);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  const [saveRetryError, setSaveRetryError] = useState<string | null>(null);
+  const [isRetryingSave, setIsRetryingSave] = useState(false);
+  const [lastRequest, setLastRequest] = useState<AuditRequest | null>(null);
 
-  // Check API availability on component mount
+  const handleSessionExpired = useCallback(async () => {
+    const signOutError = await expireSession();
+    navigate('/login', {
+      replace: true,
+      state: {
+        message: signOutError
+          ? `Your session expired. Please sign in again. Local session cleanup reported: ${signOutError}`
+          : 'Your session expired. Please sign in again to continue.',
+      },
+    });
+  }, [expireSession, navigate]);
+
+  const checkApiAvailability = useCallback(async () => {
+    setIsCheckingApi(true);
+
+    try {
+      await getApiHealth();
+      setIsApiAvailable(true);
+      setHealthError(null);
+    } catch (error) {
+      setIsApiAvailable(false);
+      setHealthError(
+        error instanceof Error
+          ? error.message
+          : 'The API health check failed. Please try again.'
+      );
+    } finally {
+      setIsCheckingApi(false);
+    }
+  }, []);
+
   useEffect(() => {
-    const checkApiAvailability = async () => {
-      try {
-        const response = await fetch(`${API_BASE_URL}/health`);
-        if (response.ok) {
-          setIsApiAvailable(true);
-          console.log('✅ API is available at', API_BASE_URL);
-        } else {
-          setIsApiAvailable(false);
-          setApiError(`API health check failed: ${response.status} ${response.statusText}`);
-        }
-      } catch (error) {
-        setIsApiAvailable(false);
-        setApiError(`API not available at ${API_BASE_URL}: ${error instanceof Error ? error.message : 'Network error'}`);
-        console.warn('API health check failed:', error);
-      }
-    };
+    void checkApiAvailability();
+  }, [checkApiAvailability]);
 
-    checkApiAvailability();
-  }, [API_BASE_URL]);
-
-  const handleAnalyze = async (url: string, businessName: string) => {
+  const runAudit = async (request: AuditRequest) => {
     setViewState('loading');
-    setLoadingStep(0);
-    setApiError(null);
+    setAuditError(null);
+    setSaveRetryError(null);
+    setAuditData(null);
 
-    if (!isApiAvailable) {
-      setApiError('API is not available. Using mock data for demo.');
-      // Fallback to mock data with provided URL
-      const interval = setInterval(() => {
-        setLoadingStep((prev) => {
-          if (prev >= 5) {
-            clearInterval(interval);
-            setAuditData({
-              ...mockAuditData,
-              url,
-              business_name: businessName || mockAuditData.business_name,
-              audited_at: new Date().toISOString()
-            });
-            setViewState('report');
-            return 5;
-          }
-          return prev + 1;
-        });
-      }, 600);
+    try {
+      const accessToken = session?.access_token;
+      if (!accessToken) {
+        throw new Error('Your sign-in session is unavailable. Please sign in again.');
+      }
+
+      const data = await requestAuthenticated<AuditResponse>('/api/audit', accessToken, {
+        method: 'POST',
+        body: JSON.stringify({
+          url: request.url,
+          business_name: request.businessName,
+        }),
+      });
+
+      setAuditData(data);
+      setIsApiAvailable(true);
+      setHealthError(null);
+      setViewState('report');
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        await handleSessionExpired();
+        return;
+      }
+      setAuditError(
+        error instanceof Error
+          ? error.message
+          : 'An unexpected error occurred while running the audit.'
+      );
+      setViewState('error');
+    }
+  };
+
+  const handleRetrySave = async () => {
+    if (!auditData?.audit_id || !auditData.retry_receipt) {
+      setSaveRetryError('This report no longer has a valid save retry receipt.');
       return;
     }
 
+    const accessToken = session?.access_token;
+    if (!accessToken) {
+      setSaveRetryError('Your sign-in session is unavailable. Please sign in again.');
+      return;
+    }
+
+    setIsRetryingSave(true);
+    setSaveRetryError(null);
+
     try {
-      const response = await fetch(`${API_BASE_URL}/api/audit`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          url,
-          business_name: businessName
-        })
-      });
-
-      if (!response.ok) {
-        throw new Error(`API request failed: ${response.status} ${response.statusText}`);
+      const updatedReport = await requestAuthenticated<AuditResponse>(
+        `/api/audits/${auditData.audit_id}/retry-save`,
+        accessToken,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            report: auditData,
+            retry_receipt: auditData.retry_receipt,
+          }),
+        }
+      );
+      setAuditData(updatedReport);
+      if (updatedReport.save_status === 'save_failed') {
+        setSaveRetryError('The report is still not saved. You can try again.');
       }
-
-      const data = await response.json();
-
-      // Success - set audit data
-      setAuditData(data);
-      setViewState('report');
-
     } catch (error) {
-      // API error - fallback to mock data
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      setApiError(`API error: ${errorMessage}. Using mock data for demo.`);
-      console.warn('API call failed, falling back to mock data:', error);
+      if (error instanceof ApiError && error.status === 401) {
+        await handleSessionExpired();
+        return;
+      }
+      setSaveRetryError(
+        error instanceof Error
+          ? error.message
+          : 'An unexpected error occurred while retrying the save.'
+      );
+    } finally {
+      setIsRetryingSave(false);
+    }
+  };
 
-      // Simulate loading then use mock data
-      const interval = setInterval(() => {
-        setLoadingStep((prev) => {
-          if (prev >= 5) {
-            clearInterval(interval);
-            setAuditData({
-              ...mockAuditData,
-              url,
-              business_name: businessName || mockAuditData.business_name,
-              audited_at: new Date().toISOString()
-            });
-            setViewState('report');
-            return 5;
-          }
-          return prev + 1;
-        });
-      }, 600);
+  const handleAnalyze = async (url: string, businessName: string) => {
+    const request = { url, businessName };
+    setLastRequest(request);
+    await runAudit(request);
+  };
+
+  const handleRetryAudit = async () => {
+    if (lastRequest) {
+      await runAudit(lastRequest);
     }
   };
 
   const handleNewAudit = () => {
     setViewState('input');
-    setAuditData(mockAuditData); // Reset to mock data for new audit
+    setAuditData(null);
+    setAuditError(null);
+    setSaveRetryError(null);
+    setLastRequest(null);
   };
 
   const handleExportHtml = () => {
-    exportReportAsHtml(auditData);
+    if (auditData) {
+      exportReportAsHtml(auditData);
+    }
   };
 
   const handlePrintPdf = () => {
@@ -135,88 +181,71 @@ export function App() {
 
   return (
     <div className="app-layout">
-      <header className="app-header">
-        <div className="header-container">
-          <div className="brand-logo" onClick={handleNewAudit} style={{ cursor: 'pointer' }}>
-            <div className="brand-icon">
-              <SparklesIcon className="icon-md text-emerald-400" />
-            </div>
-            <div className="brand-text">
-              <span className="brand-title">GEO Auditor</span>
-              <span className="brand-tagline">Generative Engine Optimization</span>
-            </div>
-          </div>
-
-          <div className="header-actions">
-            <span className={`status-badge-live ${!isApiAvailable ? 'status-badge-offline' : ''}`}>
-              <span className="live-dot"></span>
-              {isApiAvailable ? 'Deterministic Scoring Engine v1.0' : 'Demo Mode (API Offline)'}
-            </span>
-
-            {viewState === 'report' && (
-              <button type="button" className="btn btn-primary btn-sm" onClick={handleNewAudit}>
-                <SearchIcon className="icon-xs" />
-                Audit Another URL
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
+      <AppHeader
+        isApiAvailable={isApiAvailable}
+        isCheckingApi={isCheckingApi}
+        onHomeClick={handleNewAudit}
+      />
 
       <main className="app-main-content">
         {viewState === 'input' && (
           <div className="view-container input-view">
-            {!isApiAvailable && (
-              <div className="api-warning-banner">
+            {!isApiAvailable && !isCheckingApi && healthError && (
+              <div className="api-warning-banner" role="status">
                 <div className="warning-content">
-                  <strong>⚠️ API Offline</strong> {apiError || 'Running in demo mode with mock data'}
+                  <strong>API unavailable.</strong> {healthError}
                 </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => void checkApiAvailability()}
+                  disabled={isCheckingApi}
+                >
+                  Retry connection
+                </button>
               </div>
             )}
-            <UrlInput onAnalyze={handleAnalyze} isLoading={!isApiAvailable} />
+            <UrlInput onAnalyze={handleAnalyze} isLoading={false} />
           </div>
         )}
 
         {viewState === 'loading' && (
           <div className="view-container loading-view">
-            <AuditProgress step={loadingStep} currentMessage="Analyzing website..." />
+            <AuditProgress currentMessage="The audit is running. This may take a little while." />
           </div>
         )}
 
-        {viewState === 'report' && (
-          <div className="view-container report-view">
-            {apiError && (
-              <div className="api-warning-banner-small">
-                <small>⚠️ Using fallback data - API was unavailable</small>
-              </div>
-            )}
-
-            <ScoreHero
-              data={auditData}
-              onExportHtml={handleExportHtml}
-              onPrintPdf={handlePrintPdf}
-            />
-
-            <ScoreBreakdown
-              items={auditData.score_breakdown}
-              totalScore={auditData.geo_score}
-            />
-
-            <FindingCard checkResults={auditData.check_results} />
-
-            <ActionPlan items={auditData.action_plan} />
-
-            <ExperimentalProbe
-              businessName={auditData.business_name}
-              url={auditData.url}
-            />
-
-            <MethodologySection
-              strengths={auditData.strengths}
-              limitations={auditData.limitations}
-              pagesAnalyzed={auditData.pages_analyzed}
-            />
+        {viewState === 'error' && (
+          <div className="card audit-error-card" role="alert">
+            <h2>We couldn’t complete the audit</h2>
+            <p>{auditError}</p>
+            <div className="audit-error-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void handleRetryAudit()}
+                disabled={!lastRequest}
+              >
+                Retry audit
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={handleNewAudit}>
+                Change website
+              </button>
+            </div>
           </div>
+        )}
+
+        {viewState === 'report' && auditData && (
+          <AuditReport
+            accessToken={session?.access_token ?? ''}
+            data={auditData}
+            isRetryingSave={isRetryingSave}
+            onExportHtml={handleExportHtml}
+            onPrintPdf={handlePrintPdf}
+            onRetrySave={() => void handleRetrySave()}
+            onSessionExpired={handleSessionExpired}
+            saveRetryError={saveRetryError}
+          />
         )}
       </main>
 
@@ -227,7 +256,7 @@ export function App() {
             4 Core Deterministic Checks • Scope: Up to 3 Pages Crawled Per Business
           </p>
           <p className="footer-sub">
-            API: {isApiAvailable ? 'Online' : 'Offline (Demo Mode)'} • Base URL: {API_BASE_URL}
+            API: {isApiAvailable ? 'Online' : 'Offline'} • Base URL: {API_BASE_URL}
           </p>
         </div>
       </footer>

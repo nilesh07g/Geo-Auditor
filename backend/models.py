@@ -1,8 +1,9 @@
 """Pydantic models for GEO Auditor API - aligned with PROJECT_BLUEPRINT.md Section 12."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -137,7 +138,7 @@ class AuditRequest(BaseModel):
 class AuditResponse(BaseModel):
     url: str
     business_name: Optional[str] = None
-    audited_at: datetime = Field(default_factory=datetime.utcnow)
+    audited_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     geo_score: int = Field(ge=0, le=100)
     grade: Grade
     executive_summary: str
@@ -148,6 +149,30 @@ class AuditResponse(BaseModel):
     strengths: List[str] = Field(default_factory=list)
     limitations: List[Limitation] = Field(default_factory=list)
     pages_analyzed: List[str] = Field(default_factory=list)
+    audit_id: Optional[UUID] = None
+    save_status: Optional[Literal["saved", "save_failed"]] = None
+    retry_receipt: Optional[str] = None
+
+
+class AuditHistoryItem(BaseModel):
+    audit_id: UUID
+    url: str
+    business_name: Optional[str] = None
+    geo_score: int = Field(ge=0, le=100)
+    grade: Grade
+    audited_at: datetime
+
+
+class AuditHistoryResponse(BaseModel):
+    items: List[AuditHistoryItem]
+    limit: int
+    offset: int
+    has_more: bool
+
+
+class AuditSaveRetryRequest(BaseModel):
+    report: AuditResponse
+    retry_receipt: str = Field(min_length=1, max_length=4096)
 
 
 class AIVisibilityPromptResult(BaseModel):

@@ -16,12 +16,6 @@ export const UrlInput: React.FC<UrlInputProps> = ({ onAnalyze, isLoading }) => {
     onAnalyze(url.trim(), businessName.trim());
   };
 
-  const handlePreset = (presetUrl: string, presetName: string) => {
-    setUrl(presetUrl);
-    setBusinessName(presetName);
-    onAnalyze(presetUrl, presetName);
-  };
-
   return (
     <div className="card hero-input-card">
       <div className="badge-pill">
@@ -48,7 +42,7 @@ export const UrlInput: React.FC<UrlInputProps> = ({ onAnalyze, isLoading }) => {
               id="url-input"
               type="text"
               className="form-input"
-              placeholder="e.g. https://acmeplumbing.com"
+              placeholder="e.g. https://example.com"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               required
@@ -65,7 +59,7 @@ export const UrlInput: React.FC<UrlInputProps> = ({ onAnalyze, isLoading }) => {
             id="business-name-input"
             type="text"
             className="form-input"
-            placeholder="e.g. Acme Plumbing Services"
+            placeholder="e.g. Example Company"
             value={businessName}
             onChange={(e) => setBusinessName(e.target.value)}
             disabled={isLoading}
@@ -87,27 +81,6 @@ export const UrlInput: React.FC<UrlInputProps> = ({ onAnalyze, isLoading }) => {
         </button>
       </form>
 
-      <div className="preset-section">
-        <span className="preset-label">Or try a sample business:</span>
-        <div className="preset-buttons">
-          <button
-            type="button"
-            className="btn btn-preset"
-            onClick={() => handlePreset('https://acmeplumbing.com', 'Acme Plumbing Services')}
-            disabled={isLoading}
-          >
-            🔧 Acme Plumbing (Local Service)
-          </button>
-          <button
-            type="button"
-            className="btn btn-preset"
-            onClick={() => handlePreset('https://cloudpulse.io', 'CloudPulse Tech')}
-            disabled={isLoading}
-          >
-            ⚡ CloudPulse (B2B SaaS)
-          </button>
-        </div>
-      </div>
     </div>
   );
 };
