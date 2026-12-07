@@ -1,27 +1,51 @@
 import React, { useState } from 'react';
 import type { AIVisibilityResponse } from '../types/audit';
-import { mockAIVisibilityData } from '../data/mockAudit';
 import { SparklesIcon, AlertCircleIcon } from './Icons';
+import { ApiError, requestAuthenticated } from '../lib/api';
 
 interface ExperimentalProbeProps {
   businessName?: string;
-  url?: string;
+  url: string;
+  accessToken: string;
+  onSessionExpired: () => Promise<void>;
 }
 
 export const ExperimentalProbe: React.FC<ExperimentalProbeProps> = ({
-  businessName = 'Acme Plumbing Services'
+  businessName = 'Business',
+  url,
+  accessToken,
+  onSessionExpired,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [data, setData] = useState<AIVisibilityResponse | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const handleRunProbe = () => {
+  const handleRunProbe = async () => {
     setIsLoading(true);
-    setTimeout(() => {
-      setData(mockAIVisibilityData);
-      setIsLoading(false);
+    setErrorMessage(null);
+    try {
+      const result = await requestAuthenticated<AIVisibilityResponse>(
+        '/api/audit/ai-visibility',
+        accessToken,
+        {
+          method: 'POST',
+          body: JSON.stringify({ url, business_name: businessName }),
+        }
+      );
+      setData(result);
       setIsOpen(true);
-    }, 1200);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        await onSessionExpired();
+        return;
+      }
+      setErrorMessage(
+        error instanceof Error ? error.message : 'The AI visibility request failed. Please retry.'
+      );
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -39,7 +63,7 @@ export const ExperimentalProbe: React.FC<ExperimentalProbeProps> = ({
           <button
             type="button"
             className="btn btn-experimental"
-            onClick={handleRunProbe}
+            onClick={() => void handleRunProbe()}
             disabled={isLoading}
           >
             {isLoading ? (
@@ -57,6 +81,20 @@ export const ExperimentalProbe: React.FC<ExperimentalProbeProps> = ({
         Probes live AI answer engines (Gemini 2.5 Flash) with natural queries to evaluate whether{' '}
         <strong>{businessName}</strong> is actively cited or recommended in real-time answers.
       </p>
+
+      {errorMessage && (
+        <div className="probe-error" role="alert">
+          <AlertCircleIcon className="icon-xs text-amber-400 inline" /> {errorMessage}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => void handleRunProbe()}
+            disabled={isLoading}
+          >
+            Retry probe
+          </button>
+        </div>
+      )}
 
       {isOpen && data && (
         <div className="probe-results-container">

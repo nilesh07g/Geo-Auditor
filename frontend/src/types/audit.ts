@@ -61,6 +61,25 @@ export interface AuditResponse {
   strengths: string[];
   limitations: Limitation[];
   pages_analyzed: string[];
+  audit_id?: string | null;
+  save_status?: 'saved' | 'save_failed' | null;
+  retry_receipt?: string | null;
+}
+
+export interface AuditHistoryItem {
+  audit_id: string;
+  url: string;
+  business_name?: string | null;
+  geo_score: number;
+  grade: Grade;
+  audited_at: string;
+}
+
+export interface AuditHistoryResponse {
+  items: AuditHistoryItem[];
+  limit: number;
+  offset: number;
+  has_more: boolean;
 }
 
 export interface AIVisibilityPromptResult {
