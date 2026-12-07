@@ -110,29 +110,82 @@ This weighting emphasizes content quality (Answer-Ready Content) and explicit en
 The application uses Supabase Auth for identity, FastAPI for authenticated audit operations, and PostgreSQL for account-owned report history. The browser does not connect directly to the audit database.
 
 ```text
-React/Vite application
-  ├─ Supabase Auth session
-  └─ Bearer-token API requests
-              |
-              v
-FastAPI
-  ├─ Verifies Supabase JWTs using JWKS
-  ├─ Runs the existing GEO audit engine
-  └─ Enforces verified-user ownership on history operations
-              |
-              v
-Supabase PostgreSQL
-  ├─ Supabase-managed auth.users
-  └─ Application-managed public.audits (JSONB report data)
+ +-----------------------------+   Sign-up / sign-in   +--------------------------+
+ | Browser: React/Vite         |<---------------------->| Supabase Auth            |
+ | Auth, audit, history, report|   Session + JWT        | auth.users + public JWKS |
+ +--------------+--------------+                        +------------+-------------+
+                |                                                    ^
+                | Authorization: Bearer <JWT>                        | Public signing
+                v                                                    | keys (JWKS)
+ +--------------+----------------------------------------------------+----------+
+ | FastAPI (`main.py`, `audit_history.py`)                                       |
+ | `auth.py` verifies JWT signature and claims; identifies the authenticated user|
+ +--------------+--------------------------------------+------------------------+
+                |                                      |
+                | POST /api/audit                      | History / detail / delete /
+                v                                      | retry-save API requests
+ +--------------+--------------+                       v
+ | `audit_service.py`          |          +------------+------------------------+
+ | Runs the existing GEO audit |          | `audit_history.py`                 |
+ | pipeline                    |          | Handles protected history actions  |
+ +--------------+--------------+          +------------+------------------------+
+                |                                        |
+                v                                        |
+ +--------------+--------------+                         |
+ | `fetcher.py`                |                         |
+ | Crawls homepage and up to   |                         |
+ | two discovered pages        |                         |
+ +--------------+--------------+                         |
+                |                                        |
+                v                                        |
+ +--------------+--------------+                         |
+ | `parser.py`                 |                         |
+ | Extracts HTML, JSON-LD, text|                         |
+ +--------------+--------------+                         |
+                |                                        |
+                v                                        |
+ +--------------+--------------+                         |
+ | Four GEO checks             |                         |
+ | Crawler access, entity      |                         |
+ | clarity, structured data,   |                         |
+ | answer-ready content        |                         |
+ +--------------+--------------+                         |
+                |                                        |
+                v                                        |
+ +--------------+--------------+                         |
+ | `scoring.py`                |                         |
+ | Calculates score and grade  |                         |
+ +--------------+--------------+                         |
+                |                                        |
+                v                                        |
+ +--------------+--------------+                         |
+ | `AuditResponse`             |                         |
+ | Summary, findings, plan     |                         |
+ +--------------+--------------+                         |
+                |                                        |
+                | Save with verified user ID             |
+                v                                        |
+ +--------------+--------------+                         |
+ | `audit_persistence.py`      |                         |
+ | `audit_repository.py`       |<------------------------+
+ +--------------+--------------+
+                |
+                | SQLAlchemy / asyncpg
+                v
+ +--------------+----------------------------------+
+ | Supabase PostgreSQL                              |
+ | `public.audits` stores JSONB reports             |
+ | `user_id` references `auth.users.id`             |
+ +--------------------------------------------------+
 ```
 
-1. **Authentication:** Users sign up or sign in through Supabase Auth. The frontend attaches the access token to protected API requests.
-2. **Authorization:** FastAPI verifies the token signature and claims using the Supabase project's asymmetric JWKS keys. The verified token subject identifies the owner for each audit operation.
-3. **Site crawling:** The existing `fetcher.py` module uses `httpx` to fetch `robots.txt`, `llms.txt`, the homepage, and up to two discovered About or Service/Product pages.
-4. **Analysis:** `parser.py` extracts page content and JSON-LD. The four GEO checks produce findings, and `scoring.py` calculates the score and grade. The existing crawl, checks, scoring, and report behavior are preserved.
-5. **Persistence:** FastAPI saves successful reports to `public.audits`, referencing the Supabase-managed `auth.users` table. If saving fails after an audit succeeds, the report remains available with a clear unsaved state and save-retry action; retrying the save does not rerun the audit.
-6. **History:** Authenticated users can list, open, and delete their own saved reports. Backend queries scope records to the verified user; the frontend route guard is not the security boundary.
-7. **Reports:** New and saved reports use the same report UI and support HTML export and browser Print / Save PDF.
+1. **Authentication:** Users sign up or sign in through Supabase Auth. The frontend holds the session and attaches the access token to protected API requests.
+2. **Authorization:** FastAPI retrieves public signing keys from Supabase JWKS, verifies the token signature and claims, and uses the verified subject as the user ID. History queries are scoped to that user; the browser never connects directly to PostgreSQL.
+3. **Site crawling:** `audit_service.py` calls `fetcher.py`, which uses `httpx` to fetch `robots.txt`, `llms.txt`, the homepage, and up to two discovered About or Service/Product pages. The fetcher uses `parser.py` to extract page content and JSON-LD.
+4. **Analysis:** The four GEO checks evaluate crawler access, entity clarity, structured data, and answer-ready content. `scoring.py` calculates the weighted score and grade; the service builds the `AuditResponse`, including findings, summary, and action plan.
+5. **Persistence:** `main.py` passes the completed report and verified user ID to `audit_persistence.py` and `audit_repository.py`. Reports are stored as JSONB in `public.audits`, whose `user_id` foreign key references Supabase-managed `auth.users`.
+6. **History:** `audit_history.py` handles listing, opening, deleting, and retrying saves for the signed-in user's reports. Repository operations enforce ownership using the verified user ID.
+7. **Save failures and reports:** If saving fails after an audit succeeds, the report remains available with a clear unsaved state and save-retry action; retrying does not rerun the audit. New and saved reports share the report UI and support HTML export and browser Print / Save PDF.
 
 ## Authentication and Audit History
 
