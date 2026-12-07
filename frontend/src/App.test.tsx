@@ -61,7 +61,6 @@ vi.mock('./components/AuditReport', () => ({
 }));
 
 vi.mock('./lib/api', () => ({
-  API_BASE_URL: 'http://localhost:8000',
   ApiError: class ApiError extends Error {
     status: number;
 
@@ -110,6 +109,16 @@ beforeEach(() => {
 });
 
 describe('Audit app failure and save-retry states', () => {
+  it('shows a clean branded footer without internal or deployment details', () => {
+    renderApp();
+
+    const footer = screen.getByRole('contentinfo');
+    expect(footer).toHaveTextContent('GEO Auditor · Clear insights for AI search visibility');
+    expect(footer).not.toHaveTextContent('PROJECT_BLUEPRINT.md');
+    expect(footer).not.toHaveTextContent('Base URL');
+    expect(footer).not.toHaveTextContent('localhost:8000');
+  });
+
   it('shows an audit error and retries the audit without showing a fake report', async () => {
     vi.mocked(requestAuthenticated)
       .mockRejectedValueOnce(new Error('The crawl failed.'))

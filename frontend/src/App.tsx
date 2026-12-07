@@ -7,7 +7,7 @@ import { AuditReport } from './components/AuditReport';
 import type { AuditResponse } from './types/audit';
 import { exportReportAsHtml } from './utils/exportHtml';
 import { useAuth } from './auth/useAuth';
-import { ApiError, API_BASE_URL, getApiHealth, requestAuthenticated } from './lib/api';
+import { ApiError, getApiHealth, requestAuthenticated } from './lib/api';
 import './index.css';
 
 type ViewState = 'input' | 'loading' | 'report' | 'error';
@@ -251,13 +251,7 @@ export function App() {
 
       <footer className="app-footer">
         <div className="footer-container">
-          <p>GEO Auditor • Built based on PROJECT_BLUEPRINT.md single source of truth</p>
-          <p className="footer-sub">
-            4 Core Deterministic Checks • Scope: Up to 3 Pages Crawled Per Business
-          </p>
-          <p className="footer-sub">
-            API: {isApiAvailable ? 'Online' : 'Offline'} • Base URL: {API_BASE_URL}
-          </p>
+          <p>GEO Auditor · Clear insights for AI search visibility</p>
         </div>
       </footer>
     </div>

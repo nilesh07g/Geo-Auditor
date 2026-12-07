@@ -1860,11 +1860,6 @@ body {
   background: rgba(17, 24, 39, 0.5);
 }
 
-.footer-sub {
-  font-size: 0.75rem;
-  margin-top: 0.4rem;
-}
-
 @media (max-width: 640px) {
   .section-header-flex {
     align-items: stretch;
